@@ -33,7 +33,7 @@ In practice, turning away the riskiest 30% of applicants for 36-month loans woul
 | Notebook | What happens there |
 |---|---|
 | [1_explore_data](notebooks/1_explore_data.ipynb) | choosing the loans and columns, and splitting old loans from new ones |
-| [2_binning_woe](notebooks/2_binning_woe.ipynb) | grouping each feature into bins |
+| [2_features_woe](notebooks/2_features_woe.ipynb) | grouping each feature into bins |
 | [3_model](notebooks/3_model.ipynb) | choosing the features and building the model |
 | [4_test](notebooks/4_test.ipynb) | testing on new loans and deciding who to lend to |
 | [5_scorecard](notebooks/5_scorecard.ipynb) | turning the model into points and explaining scores |
