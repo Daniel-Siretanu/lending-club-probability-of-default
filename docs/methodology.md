@@ -289,7 +289,7 @@ The bins are found with optbinning (Navas-Palencia, 2020). It first cuts each fe
 
 Categories are sorted by default rate before being joined, so their WoE also goes in one direction. Missing values get their own bin. If a feature has no missing values in the train set, there is no bin for them. A loan with a missing value in the test set, or a new applicant, then gets a WoE of zero, meaning average risk.
 
-### 7.3 What binning gains and loses
+### 7.3 Binning: pros and cons
 
 Two loans whose values fall in the same bin get the same WoE for that feature, so the model sees the bin and not the exact value. This gives up some detail, and brings several things in return.
 
@@ -354,7 +354,7 @@ $$
 
 Therefore, with a single feature, the model that matches the data exactly has $\beta_0 = \ln (B / G)$, the log odds of default in the whole train set, and $\beta_1 = -1$.
 
-With several features the weights are no longer exactly $-1$, because the features share information. Each weight should still be negative. A positive weight is a warning that the feature repeats what another feature already says.
+With several features the weights are no longer exactly $-1$, because the features share information. 
 
 ### 8.3 Finding the weights
 
@@ -370,31 +370,35 @@ $$
 L(\beta) = \prod_{i=1}^{n} p_i^{y_i} (1 - p_i)^{1 - y_i}
 $$
 
-A product of many small numbers is hard to work with, so we take the log, which turns it into a sum. The result is called the log-likelihood.
+It is more convenient to take the log, which turns it into a sum. The result is called the log-likelihood.
 
 $$
 \ell(\beta) = \sum_{i=1}^{n} \left[ y_i \ln p_i + (1 - y_i) \ln (1 - p_i) \right]
 $$
 
-The weights are the values of $\beta_0, \dots, \beta_k$ that make the log-likelihood as large as possible. This is called maximum likelihood. There is no formula that gives them directly, so the computer starts from a guess and improves it step by step until it stops changing.
+The weights do not appear in this formula directly. They enter through the PDs, since each $p_i$ is worked out from the weights and the loan's WoE values (Section 8.1).
 
-At the best weights, the slope of the log-likelihood is zero in every direction. To find the slope, differentiate the log-likelihood with respect to each weight, using the chain rule in three small steps.
+$$
+p_i = \frac{1}{1 + e^{-z_i}}, \qquad z_i = \beta_0 + \beta_1 w_{i1} + \dots + \beta_k w_{ik}
+$$
 
-First, the logistic function has a simple derivative with respect to the score.
+Changing the weights changes every $p_i$, and so changes the log-likelihood. The weights are the values of $\beta_0, \dots, \beta_k$ that make it the log-likelihood as large as possible. This is called maximum likelihood. At the best weights, the slope of the log-likelihood is zero in every direction. To find the slope, differentiate the log-likelihood with respect to each weight, using the chain rule in three steps.
+
+1. First, the logistic function has a simple derivative with respect to the score.
 
 $$
 \frac{\partial p_i}{\partial z_i} = p_i (1 - p_i)
 $$
 
-Second, differentiate one loan's term of the log-likelihood with respect to its score.
+2. Second, differentiate one loan's term of the log-likelihood with respect to its score.
 
 $$
 \frac{\partial}{\partial z_i} \left[ y_i \ln p_i + (1 - y_i) \ln (1 - p_i) \right] = \left( \frac{y_i}{p_i} - \frac{1 - y_i}{1 - p_i} \right) p_i (1 - p_i) = y_i - p_i
 $$
 
-Third, the score is $z_i = \beta_0 + \beta_1 w_{i1} + \dots + \beta_k w_{ik}$, where $w_{ij}$ is the WoE of feature $j$ for loan $i$. So its derivative is 1 with respect to $\beta_0$ and $w_{ij}$ with respect to $\beta_j$.
+3. Third, the score is $z_i = \beta_0 + \beta_1 w_{i1} + \dots + \beta_k w_{ik}$, where $w_{ij}$ is the WoE of feature $j$ for loan $i$. Its derivative is 1 with respect to $\beta_0$ and $w_{ij}$ with respect to $\beta_j$.
 
-Putting the steps together and adding up over all loans gives the slope for each weight.
+Combining the three steps together and adding up the contributions of all the loans gives the partial derivative of the log-likelihood with respect to each weight.
 
 $$
 \frac{\partial \ell}{\partial \beta_0} = \sum_{i=1}^{n} (y_i - p_i)
@@ -414,7 +418,7 @@ $$
 \sum_{i=1}^{n} (y_i - p_i) w_{ij} = 0 \quad \mathrm{for\ each\ feature\ } j
 $$
 
-The first equation says that the PDs add up to the number of defaults, so the average PD in the train set equals its default rate. The model is right on average by construction. Whether it is also right on new loans is checked on the test set.
+The first equation says that the PDs add up to the number of defaults. Dividing both sides by the number of loans shows that the average PD in the train set equals its default rate. 
 
 ### 8.4 Measuring how good the predictions are
 
@@ -424,61 +428,45 @@ $$
 \mathrm{log\ loss} = - \frac{\ell(\beta)}{n} = - \frac{1}{n} \sum_{i=1}^{n} \left[ y_i \ln p_i + (1 - y_i) \ln (1 - p_i) \right]
 $$
 
-The log-likelihood is maximised and the log-loss is minimised, and both happen at the same weights. Changing the sign turns a maximum into a minimum, and dividing by $n$ does not move it. Therefore, setting the slope of the log-loss to zero gives exactly the equations of Section 8.3.
+The log-likelihood is maximised and the log-loss is minimised, and both happen at the same weights. Changing the sign turns a maximum into a minimum. Dividing by $n$ turns the total into an average per loan, which can be compared between data sets of different sizes, such as the train set, the test set and the parts used in cross-validation (Section 8.5). Setting the slope of the log-loss to zero therefore gives exactly the equations of Section 8.3.
 
 The principle: each loan adds a penalty of $- \ln p_i$ if it defaulted and $- \ln (1 - p_i)$ if it was repaid. The penalty is small when the PD was close to what happened and large when it was far off. A lower log-loss means better predictions.
 
 ### 8.5 Choosing the features
 
-Not every feature helps, and some repeat each other. The features are chosen by forward selection. The model starts with no features and adds one at a time, each round taking the feature that improves the predictions the most.
+Many of the 16 features are related to default, but they overlap. The question is not whether a feature is related to default, but whether it improves the predictions, given the features already in the model.
 
-Banks traditionally keep a feature if its weight passes a significance test. With hundreds of thousands of loans almost every weight passes, so here a feature is judged by whether it improves predictions on loans the model was not fitted on. This is done with cross-validation.
-
-The train set is split at random into 5 parts of equal size. One part is set aside for test, and the weights are found from the other four, as in Section 8.3. Those weights are then used to work out a PD for each loan in the part that was set aside, and the log-loss of these PDs is the score of that part.
+Predictions are measured with the log-loss of Section 8.4, where lower is better. It has to be measured on loans the model was not fitted on. We do this with 5-fold cross-validation. The train set is split at random into five parts $F_1, \dots, F_5$, each with the same default rate. For a set of features $S$ and each part $f = 1, \dots, 5$, the model is fitted on the other four parts and its log-loss is worked out on part $f$:
 
 $$
-\mathrm{CV}_m(S) = - \frac{1}{n_m} \sum_{i \in \mathrm{part\ } m} \left[ y_i \ln p_i + (1 - y_i) \ln (1 - p_i) \right]
+L_f(S) = -\frac{1}{n_f} \sum_{i \in F_f} \left[ y_i \ln p_i + (1 - y_i) \ln (1 - p_i) \right]
 $$
 
-Here $S$ is the set of features in the model, part $m$ is the part set aside, and $n_m$ is its number of loans, about a fifth of the train set. Each PD $p_i$ comes from weights found without part $m$, so every loan is scored by a model that never saw it.
+where $n_f$ is the number of loans in part $f$. Every set of features therefore gets five log-losses, one for each part.
 
-This is repeated five times, setting aside a different part each time. The overall score is the average of the five.
+The selection builds the model one feature at a time.
 
-$$
-\mathrm{CV}(S) = \frac{1}{5} \sum_{m=1}^{5} \mathrm{CV}_m(S)
-$$
-
-The selection then works as follows.
-
-1. Start with no features, so $S$ is empty and every loan gets the same PD.
-2. For each feature $j$ not yet in $S$, work out the score with $j$ added.
-3. Keep only the features that improve the score in all five parts.
-4. If there are any, add the one with the lowest average score to $S$ and go back to step 2.
-5. If there are none, stop.
-
-The rule in step 3 can be written as
-
-$$
-\mathrm{CV}_m(S \cup \lbrace j \rbrace) < \mathrm{CV}_m(S) \quad \mathrm{for\ every\ part\ } m
-$$
-
-Asking for an improvement in every part, and not only on average, keeps out features whose gain is so small that it could be chance.
+1. Start with no features, $S$ empty. Every loan gets the default rate of the four parts the model was fitted on.
+2. For each remaining feature $j$, work out the five log-losses $L_f(S \cup \lbrace j \rbrace)$.
+3. Feature $j$ passes if it lowers the log-loss in every part, $L_f(S \cup \lbrace j \rbrace) < L_f(S)$ for $f = 1, \dots, 5$.
+4. Among the features that pass, add the one with the lowest average log-loss to $S$, and go back to step 2.
+5. Stop when no feature passes.
 
 ### 8.6 Checking that the selection is stable
 
-The selection of Section 8.5 is run once, on one train set. A feature with a large effect would be chosen whatever loans were used. A feature with a very small effect might be chosen only because of the particular loans in the sample.
+The selection of Section 8.5 runs once, on one train set. A feature with a strong effect is chosen whichever loans are used. A feature with a weak effect may be chosen only because of the particular loans in the sample.
 
-To tell these apart, the selection is repeated 5 times, each on a random 80% of the train set drawn without replacement. Each run is a complete selection as in Section 8.5, so within a run a feature is still added only if it improves the log-loss in all five parts. Writing $S_b$ for the set of features chosen in run $b$, the stability of feature $j$ is the share of runs in which it is chosen.
+To tell these apart, the selection is repeated 5 times, each time on a different random 80% of the train set. Each run is a full selection as in Section 8.5, with its own five-part cross-validation. Writing $S_b$ for the features chosen in run $b = 1, \dots, 5$, the stability of feature $j$ is the share of runs that chose it:
 
 $$
 \mathrm{stability}_j = \frac{1}{5} \sum_{b=1}^{5} \mathbf{1} \lbrace j \in S_b \rbrace
 $$
 
-The symbol $\mathbf{1} \lbrace j \in S_b \rbrace$ is 1 if feature $j$ is chosen in run $b$ and 0 if not.
+where $\mathbf{1} \lbrace j \in S_b \rbrace$ is 1 if run $b$ chose feature $j$ and 0 if not.
 
-A feature is kept in the final model if it is chosen in at least 4 of the 5 runs, a stability of 0.8 or more. This allows for one unlucky run, while leaving out the features that are chosen only some of the time. The selection on the whole train set shows how the method works and how much each feature adds, and the 5 runs decide which features are kept.
+A feature is kept if at least 4 of the 5 runs chose it, a stability of 0.8 or more. This allows for one unlucky run and leaves out features that are chosen only some of the time. The selection on the whole train set shows how much each feature adds. The 5 runs decide which features are kept.
 
-A feature just under the threshold can also be added by judgement, when there is a clear reason to expect it to matter. Any feature added this way is named, with the reason, and must pass the same checks as the others.
+A feature just under the threshold can still be added by judgement, when there is a clear reason to expect it to matter.
 
 ### 8.7 The features chosen
 
@@ -501,7 +489,7 @@ The table shows the features of each final model, with the number of runs in whi
 
 The 36-month model has 10 features, all chosen in at least 4 of the 5 runs.
 
-The 60-month model has 6. Four are chosen in at least 4 of the 5 runs. The other two, `home_ownership` and `pub_rec`, are chosen in 3 runs and are added by judgement. Both are well-known signs of credit risk. Home ownership says how settled a borrower is, and public records, such as court judgments and bankruptcies, show past trouble with debts. With about a tenth as many loans as the 36-month group, a real effect can easily miss the threshold here.
+The 60-month model has 6. Four are chosen in at least 4 of the 5 runs. The other two, `home_ownership` and `pub_rec`, are chosen in 3 runs and are added by judgement. Both are signs of credit risk. Home ownership says how settled a borrower is, and public records, such as court judgments and bankruptcies, show past trouble with debts. With about a tenth as many loans as the 36-month group, a real effect can easily miss the threshold here.
 
 The 60-month model is simpler because there is less data. With fewer loans, fewer features can be identified reliably. Four features are shared by both models, which are `fico`, `inq_last_6mths`, `loan_to_income` and `annual_inc`, or five counting `home_ownership`.
 
@@ -537,7 +525,7 @@ $$
 
 It is 1 when $R_j^2 = 0$, and grows without limit as $R_j^2$ gets close to 1.
 
-The name comes from its effect on the weight. Only the part of feature $j$ that the others cannot explain helps to pin down its weight, and that part is a share $1 - R_j^2$ of its variation. So the more the others explain, the more uncertain the weight becomes, by about a factor of the VIF.
+The name comes from its effect on the weight. Only the part of feature $j$ that the others cannot explain helps to understand its weight, and that part is a share $1 - R_j^2$ of its variation. So the more the others explain, the more uncertain the weight becomes, by about a factor of the VIF.
 
 A VIF above 5 is the usual sign that a feature repeats the others. It corresponds to $R_j^2 = 0.8$, since
 
@@ -553,29 +541,21 @@ Before the models are tested on new loans, three things are checked on the loans
 
 The first is the average PD. By the first equation of Section 8.3, it equals the default rate of the train set exactly, 13.1% for the 36-month loans and 25.4% for the 60-month loans.
 
-The second is how well the model ranks borrowers. Take one loan that defaulted and one that was repaid. The model ranks the pair correctly if it gave the higher PD to the one that defaulted. The AUC is the share of all such pairs that are ranked correctly, with a pair counted as half when the two PDs are equal. Writing $D$ for the set of defaulted loans and $R$ for the set of repaid loans, with $n_D$ and $n_R$ loans in them,
+The second is how well the model ranks borrowers. Take one loan that defaulted and one that was repaid. The model ranks the pair correctly if it gave the higher PD to the one that defaulted. Let $A$ be the share of all such pairs that are ranked correctly, with a pair counted as half when the two PDs are equal. Writing $D$ for the set of defaulted loans and $R$ for the set of repaid loans, with $n_D$ and $n_R$ loans in them,
 
 $$
-\mathrm{AUC} = \frac{1}{n_D n_R} \sum_{i \in D} \sum_{k \in R} \left[ \mathbf{1} \lbrace p_i > p_k \rbrace + \frac{1}{2} \mathbf{1} \lbrace p_i = p_k \rbrace \right]
+A = \frac{1}{n_D n_R} \sum_{i \in D} \sum_{k \in R} \left[ \mathbf{1} \lbrace p_i > p_k \rbrace + \frac{1}{2} \mathbf{1} \lbrace p_i = p_k \rbrace \right]
 $$
 
-A model that knows nothing ranks half the pairs correctly, so its AUC is 0.5, and a perfect model has an AUC of 1. The Gini rescales this to run from 0 to 1.
+A model that knows nothing ranks half the pairs correctly, $A = 0.5$. A perfect model ranks all of them correctly, $A = 1$. The Gini rescales this to run from 0 to 1:
 
 $$
-\mathrm{Gini} = 2 \times \mathrm{AUC} - 1
+\mathrm{Gini} = 2A - 1
 $$
 
-The Gini depends only on the order of the PDs and not on their size. On the train sets, the 36-month model has an AUC of 0.653 and a Gini of 0.306, and the 60-month model has an AUC of 0.627 and a Gini of 0.253. So the models rank about 65% and 63% of the pairs correctly.
+The Gini is the share of pairs ranked correctly minus the share ranked wrongly. It is 0 for a model that guesses and 1 for one that is always right. Both $A$ and the Gini depend only on the order of the PDs, not on their size.
 
-The third is calibration, whether the PDs match what happened at every level of risk. The loans are sorted by PD and cut into 10 groups with the same number of loans in each. For each group $g$ with $n_g$ loans, the average PD is compared with the share of loans that defaulted.
-
-$$
-\bar{p}_g = \frac{1}{n_g} \sum_{i \in g} p_i \qquad d_g = \frac{1}{n_g} \sum_{i \in g} y_i
-$$
-
-If the PDs are accurate, $\bar{p}_g$ and $d_g$ are close in every group. They are. For the 36-month loans the default rate rises from 4.0% in the safest group to 25.1% in the riskiest, against average PDs of 4.3% and 25.8%. For the 60-month loans it rises from 11.4% to 40.6%, against average PDs of 11.9% and 41.0%.
-
-**Remark**: a single loan cannot be checked this way. A loan with a PD of 20% that is repaid is not a wrong prediction. The PD is right if, among many loans given about 20%, about 20% default.
+On the train sets, the 36-month model ranks 65.3% of the pairs correctly, a Gini of 0.306, and the 60-month model ranks 62.7%, a Gini of 0.253.
 
 ---
 
