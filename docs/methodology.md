@@ -679,62 +679,90 @@ The 36-month risk cut-off was chosen to keep the default rate at 10% or less, an
 
 The steps in this section are done in [5_scorecard](../notebooks/5_scorecard.ipynb).
 
-The model is written as a scorecard. Each bin of each feature gets a number of points, and a borrower's score is the sum of their points. A higher score means a safer borrower. Nothing new is fitted. The points come straight from the weights of Section 8 and the WoE values of Section 7.
+A PD of 0.0873 doesn't mean much to a loan officer, and a regression with ten weights is hard to explain to a borrower. So, as is standard in credit risk, we turn the model into a scorecard. Each bin of each feature is worth a number of points, and a borrower's score is simply the sum of their points, with higher scores meaning safer borrowers. Nothing new is estimated here: the points come straight from the weights of Section 8 and the WoE values of Section 7. We follow the approach set out by Siddiqi (2006), which is how most credit scorecards are built.
 
-### 11.1 The scale
+### 11.1 Choosing the scale
 
-The model works in log odds, which are hard to read. The score is a straight-line stretch of the log odds of repaying. With $p$ the PD, the odds of repaying are $(1 - p) / p$, and
+The model thinks in log odds, which few people find intuitive. A score is just the log odds of repaying, stretched and shifted onto a friendlier scale. If $p$ is the PD, the odds of repaying are $(1 - p)/p$, and we set
 
 $$
 \mathrm{score} = \mathrm{offset} + \mathrm{factor} \times \ln \left( \frac{1 - p}{p} \right)
 $$
 
-The two numbers are fixed by two choices.
+To pin down the offset and the factor, we need to decide what the scale should look like. The usual way is to choose a reference score, the odds at that score, and how many points it takes to double the odds (often called the PDO). We use the values from Siddiqi's worked example, which are widely used in practice:
 
-- A score of 600 means odds of 50 to 1, that is 50 borrowers who repay for each one who defaults.
-- Every 20 points more doubles the odds.
+- a score of 600 corresponds to odds of 50 to 1, meaning 50 borrowers repay for every one who defaults;
+- every 20 extra points doubles those odds.
 
-The second choice gives the factor. Doubling the odds adds $\ln 2$ to the log odds, and this must add 20 points.
+The second choice gives us the factor. Doubling the odds adds $\ln 2$ to the log odds, and we want that to be worth 20 points:
 
 $$
 \mathrm{factor} = \frac{20}{\ln 2} = 28.85
 $$
 
-The first choice then gives the offset.
+The first choice then gives us the offset:
 
 $$
-\mathrm{offset} = 600 - \mathrm{factor} \times \ln 50 = 487.12
+\mathrm{offset} = 600 - 28.85 \times \ln 50 = 487.12
 $$
 
-### 11.2 Points for each bin
+It's easy to check that this works. A borrower with odds of 50 to 1 scores $487.12 + 28.85 \times \ln 50 = 600$, and one with odds of 100 to 1 scores 620.
 
-The log odds of repaying are the model's score $z$ of Section 8.1 with the sign changed, so
+These numbers are a convention. Another lender might choose 500 points at odds of 2 to 1, or double the odds every 50 points. That would change the numbers on the scorecard, but not the order of the borrowers, so the PDs, the Gini and every lending decision would come out exactly the same.
+
+### 11.2 From the model to points
+
+To see where the points come from, go back to the model of Section 8.1. For a loan with WoE values $w_1, \dots, w_k$, the model computes
 
 $$
-\mathrm{score} = \mathrm{offset} - \mathrm{factor} \times (\beta_0 + \beta_1 w_1 + \dots + \beta_k w_k)
+z = \beta_0 + \beta_1 w_1 + \beta_2 w_2 + \dots + \beta_k w_k
 $$
 
-This splits into one part that is the same for everyone and one part for each feature.
+and we saw there that $z$ is the log odds of *default*:
+
+$$
+z = \ln \left( \frac{p}{1 - p} \right)
+$$
+
+The scorecard is built on the log odds of *repaying* instead. These are the same quantity with the sign flipped, since
+
+$$
+\ln \left( \frac{1 - p}{p} \right) = - \ln \left( \frac{p}{1 - p} \right) = -z
+$$
+
+So we can take the scale from Section 11.1 and replace the log odds of repaying with $-z$:
+
+$$
+\mathrm{score} = \mathrm{offset} - \mathrm{factor} \times z = \mathrm{offset} - \mathrm{factor} \times (\beta_0 + \beta_1 w_1 + \dots + \beta_k w_k)
+$$
+
+Opening the bracket, the score falls apart into a piece that is the same for everyone and a piece for each feature:
 
 $$
 \mathrm{score} = \underbrace{\mathrm{offset} - \mathrm{factor} \times \beta_0}_{\mathrm{base\ points}} + \sum_{j=1}^{k} \underbrace{\left( - \mathrm{factor} \times \beta_j w_j \right)}_{\mathrm{points\ of\ feature\ } j}
 $$
 
-Every borrower starts with the base points. Each feature then adds the points of the bin the borrower falls in, which are the bin's WoE times the feature's weight times the factor, with the sign changed. The weights are negative, so a bin with a positive WoE, a safer bin, gets positive points. A bin with a WoE of zero gets no points, so the base points are the score of a borrower who is average on every feature. The points are rounded to whole numbers.
+This is the whole scorecard. Everyone starts from the base points, and each feature then adds or subtracts points depending on which bin the borrower falls into. For bin $m$ of feature $j$, the points are
 
-The base points are 542 for the 36-month loans and 518 for the 60-month loans, which default more often. The two scorecards are saved in the `reports` folder.
+$$
+\mathrm{points}_{jm} = - \mathrm{factor} \times \beta_j \times \mathrm{WoE}_{jm}
+$$
 
-A score can be turned back into a PD.
+Because the weights are negative (Section 8.8), the signs work out the way we expect: safer bins, which have positive WoE, earn points, and riskier bins lose them. A bin with a WoE of zero is worth nothing either way, which means the base points are simply the score of a borrower who is average on every feature. Finally, the points are rounded to whole numbers so that the scorecard is easy to read.
+
+The base points come out at 542 for the 36-month loans and 518 for the 60-month loans, which are riskier. Since $\beta_0$ is close to the log odds of default in the train set (Section 8.2), the base points should be close to what the overall default rate alone would give. For the 36-month loans, a default rate of 13.1% means log odds of $-1.89$, and $487.12 + 28.85 \times 1.89 \approx 542$. For the 60-month loans, 25.4% gives $-1.08$ and about 518. Both scorecards are saved in the `reports` folder.
+
+Going the other way, any score can be turned back into a PD by solving the scale for $p$:
 
 $$
 p = \frac{1}{1 + e^{(\mathrm{score} - \mathrm{offset}) / \mathrm{factor}}}
 $$
 
+For example, a score of 600 means a PD of about 2.0%, and a score of 542 means about 13.1%.
+
 ### 11.3 Checking the scores
 
-The scores are the PDs on another scale, so they should rank borrowers equally well. On the test sets the Gini of the scores is 0.308 for the 36-month loans and 0.213 for the 60-month loans, against 0.307 and 0.214 for the PDs (Section 9.2). The small differences come from rounding the points.
-
-The default rate should also fall as the score rises. The test loans are grouped into bands of 20 points.
+We expect that the default rate drops as the score increases. Grouping the test loans into bands of 20 points shows:
 
 | Score | 36-month loans | 36-month default rate | 60-month loans | 60-month default rate |
 |---|---|---|---|---|
@@ -746,21 +774,21 @@ The default rate should also fall as the score rises. The test loans are grouped
 | 580 to 599 | 9,264 | 2.5% | 0 | |
 | 600 to 619 | 291 | 1.4% | 0 | |
 
-The default rate falls in every step in both groups. A given score also means about the same risk for both loan terms. The two groups differ in where their borrowers sit. Most 36-month loans score between 520 and 559, and most 60-month loans between 500 and 539.
+The default rate falls at every step for both loan terms. A given score is mapped to the same probability of default for both terms, and since both models are fairly well calibrated, 36 and 60 month loans with the same score end up with similar default rates. What differs is where the borrowers sit: most 36-month loans score between 520 and 559, while most 60-month loans land between 500 and 539.
 
 ### 11.4 Explaining a decision
 
-The scorecard shows why a borrower got their score. For each feature $j$, the points the borrower got are compared with the most points that feature can give.
+One of the main reasons to use a scorecard is that it can explain itself. For each feature, we compare the points a borrower actually got with the most that feature could have given them:
 
 $$
 \mathrm{gap}_j = \mathrm{points}_j - \max_{\mathrm{bins\ of\ } j} \mathrm{points}
 $$
 
-The gap is zero when the borrower is in the best bin and negative otherwise. The features with the largest gaps are the main reasons the score is not higher, and the features with no gap are the borrower's strengths. A lender can give the top few as the reasons for a decision. Each one is a fact about the applicant that can be checked against the scorecard.
+A gap of zero means the borrower is in the best bin for that feature. A negative gap shows how many points the borrower lost on it. The features with the largest gaps are the main reasons the score is not higher, and the features with no gap are the borrower's strengths. The lender looks at the features with the largest gaps, because these are where the borrower lost the most points. 
 
-Two borrowers from the test sets show how this reads.
+Here's how that looks for two borrowers from the test sets.
 
-A 36-month borrower. The base is 542 points, the features take away 13, and the score is 529.
+**A 36-month borrower.** Starting from 542 base points, the features take away 13, for a score of 529.
 
 | Feature | Value | Points | Best possible | Gap |
 |---|---|---|---|---|
@@ -775,9 +803,9 @@ A 36-month borrower. The base is 542 points, the features take away 13, and the 
 | `inq_last_6mths` | 0 | 5 | 5 | 0 |
 | `open_acc` | 5 | 2 | 2 | 0 |
 
-The main reasons the score is not higher are an average FICO score, a loan worth 35% of the borrower's yearly income, and a low income. The FICO score costs no points against the average borrower, but it is 28 points short of the best, which makes it the largest gap. In the borrower's favour, they made no credit applications in the last six months and have few open accounts.
+What holds this borrower back is mostly an average FICO score, a loan worth 35% of their yearly income, and a fairly low income. On the positive side, they haven't applied for credit in the last six months and have only a few open accounts.
 
-A 60-month borrower. The base is 518 points, the features add 5, and the score is 523.
+**A 60-month borrower.** Starting from 518 base points, the features add 5, for a score of 523.
 
 | Feature | Value | Points | Best possible | Gap |
 |---|---|---|---|---|
@@ -788,7 +816,7 @@ A 60-month borrower. The base is 518 points, the features add 5, and the score i
 | `inq_last_6mths` | 0 | 5 | 5 | 0 |
 | `pub_rec` | 0 | 0 | 0 | 0 |
 
-Here one feature stands out. The FICO score is 29 points short of the best, far more than anything else. The borrower is otherwise in good shape, with a small loan for their income, no recent credit applications and no public records.
+This one is simpler. The FICO score is 29 points short of the best, far more than any other feature. Otherwise the borrower looks solid: the loan is small for their income, they haven't applied for credit recently, and they have no public records.
 
 ---
 
@@ -796,7 +824,7 @@ Here one feature stands out. The FICO score is 29 points short of the best, far 
 
 The steps in this section are done in [6_challenger](../notebooks/6_challenger.ipynb).
 
-The scorecard is simple on purpose. It bins every feature and adds up points. To see what that simplicity costs, a second model is fitted on the same train sets and tested on the same test sets. It is a machine-learning model called LightGBM. If it is only a little better than the scorecard, the scorecard loses little by being simple.
+The scorecard is simple on purpose. It bins every feature and adds up points. Such a simiplicity can costs us worse predictions. We fit a second model on the same train sets and test on the same test sets. It is a machine-learning model called LightGBM. If it is only a little better than the scorecard, the scorecard loses little by being simple.
 
 ### 12.1 Decision trees
 
@@ -808,38 +836,37 @@ $$
 H(q) = - q \ln q - (1 - q) \ln (1 - q)
 $$
 
-The entropy is 0 when the group is pure and highest when $q = 0.5$, an even mix. A basic tree tries every feature and every place to split it, and takes the question that lowers the entropy the most, so that the two new groups are purer than the old one. It then does the same inside each new group, until the groups are too small to split.
+The entropy is 0 when the group is pure and highest when $q = 0.5$, an even mix. A question splits a group of $n$ loans into two groups, with $n_L$ and $n_R$ loans and default shares $q_L$ and $q_R$. The entropy after the split is the average of the two, weighted by their size:
 
-A tree can do two things the scorecard cannot. It splits a feature wherever it helps, without fixed bins. And its questions follow one another, so it can treat a high dti differently for a borrower with a low FICO score than for one with a high score. This is called an interaction between features.
+$$
+\frac{n_L}{n} H(q_L) + \frac{n_R}{n} H(q_R)
+$$
+
+A basic tree tries every feature and every place to split it, and takes the question that lowers this the most, so that the two new groups are on average purer than the old one. It then does the same inside each new group, until the groups are too small to split.
+
+A tree can do two things the scorecard cannot. First, it chooses where to cut a feature each time it asks a question, instead of using the same fixed bins for every borrower. Second, its questions follow one another, so the answer to one question decides which question comes next. For example, a tree might first ask whether the FICO score is below 690, and ask about the dti only if it is. A high dti then counts against a borrower with a low FICO score, but not against one with a high score. This means that the tree model is able to capture the relation between distinct features. The scorecard cannot capture it, because it adds up the points of each feature separately.
 
 
 ### 12.2 Adding up many trees
 
-One tree is a crude model. LightGBM adds up many small ones. Like the logistic regression, it works in log odds. For loan $i$ with features $x_i$, the score after $M$ trees is
+One tree is a crude model. LightGBM adds up many small ones. Like the logistic regression, it works in log odds.
+
+It starts by giving every loan the same score, the log odds of default in the whole train set:
+
+$$
+F_0 = \ln \left( \frac{B}{G} \right)
+$$
+
+where $B$ and $G$ are the numbers of bad and good loans, as in Section 7.1. This is the best guess we can make without looking at the features. For the 36-month loans it is $\ln(0.131 / 0.869) = -1.89$, which gives every loan a PD of 13.1%, the default rate of the train set. It is the same starting point as the empty model in Section 8.5.
+
+Each tree then moves the score of each loan up or down. For loan $i$ with features $x_i$, the score after $M$ trees is
 
 $$
 z_i = F_0 + \eta \sum_{m=1}^{M} f_m(x_i)
 $$
 
-Here $F_0$ is the starting value, the log odds of default in the whole train set, $f_m(x_i)$ is the number that tree $m$ gives to loan $i$, and $\eta$ is a small number called the learning rate. The score is turned into a PD with the same logistic function as in Section 8.1.
+Here $f_m(x_i)$ is the number that tree $m$ gives to loan $i$, and $\eta$ is a small number called the learning rate. The score is turned into a PD with the same logistic function as in Section 8.1.
 
-$$
-p_i = \frac{1}{1 + e^{-z_i}}
-$$
-
-The trees are built one after another, and each one corrects the mistakes of those before it. This is called boosting. Before a new tree is built, every loan has a PD from the trees so far, and an error
-
-$$
-e_i = y_i - p_i
-$$
-
-which is positive for a defaulted loan whose PD is too low and negative for a repaid loan whose PD is too high. This is the same quantity as in Section 8.3, the slope of the log-likelihood with respect to the loan's score.
-
-The old trees affect the new one only through these errors. A question is good if it separates loans whose PDs are too low from loans whose PDs are too high. Where the old trees already predict well, the errors on both sides of a question cancel out, so the new tree gains nothing by asking it. Where they have missed a pattern, the errors lean one way in some group of loans, and a question that picks out that group is chosen. In this way each tree works on what the earlier ones left unexplained.
-
-The finished tree is added to the model, multiplied by the learning rate so that it makes only a small correction, and the next tree works on the errors that remain.
-
-So the logistic regression and LightGBM aim at the same thing, the highest log-likelihood. The first does it with one weight per feature. The second does it with hundreds of small trees.
 
 ### 12.3 Keeping the model from memorising
 
@@ -878,7 +905,7 @@ Both models are tested on the same test loans.
 | 60-month | Scorecard | 0.607 | 0.214 | 26.5% | 24.8% |
 | 60-month | LightGBM | 0.612 | 0.224 | 26.3% | 24.8% |
 
-LightGBM ranks borrowers a little better, so the simplicity of the scorecard costs little. In return, every decision can be explained, the model can be checked by hand, and it always gives the same points for the same answers. This is why we can keep the scorecard as the main model, with LightGBM as a check on how much more the data could give.
+LightGBM ranks borrowers better, with a Gini of 0.341 against 0.307 for the 36-month loans and 0.224 against 0.214 for the 60-month loans. The gain is small, so the scorecard loses little by being simple. In return, every decision can be explained, anyone can check a score by adding up the points, and each bin of a feature is always worth the same points, regardless of the borrower's other features. For example, renting costs a 36-month borrower 3 points, whatever their FICO score or income is. LightGBM is used as a benchmark: it shows roughly how well these features can rank borrowers, and the scorecard comes close to it.
 
 ---
 
@@ -888,7 +915,7 @@ The models in this project work, but they have limits that anyone using them sho
 
 ### 13.1 The data
 
-Only approved loans. Every loan in the data was approved by LendingClub. The applicants it turned down are missing, so the models never learned from the riskiest people. One lender, one country, one period. The loans are from a single US platform, issued between 2007 and 2015. Borrowers, lending rules and the economy have all changed since then. The models describe that market at that time.
+Only approved loans. Every loan in the data was approved by LendingClub. The applicants it turned down are missing, so the models never learned from the riskiest people. One lender, one country, one time period. The loans are from a single US platform, issued between 2007 and 2015. Borrowers, lending rules and the economy have all changed since then. The models describe that market at that time.
 
 Few features. Only what LendingClub recorded at application could be used. A bank would also have its own history with the customer and a much fuller credit bureau report.
 
@@ -898,7 +925,7 @@ Several choices were made by judgement. These include the 5% minimum bin size, t
 
 ### 13.3 The lending decision
 
-The cut-off was chosen in three ways. By risk and by volume, it depends only on the PDs and on which loans defaulted. By profit, it also depends on the interest rates LendingClub charged, and on a simple measure of profit that leaves out the time value of money and the lender's own costs. So the profit cut-off is the least reliable of the three.
+The cut-off was chosen in three ways. By risk and by volume, it depends only on the PDs and on which loans defaulted. By profit, it also depends on the interest rates LendingClub charged, and on a simple measure of profit that leaves out the time value of money and the lender's own costs. This means that the profit cut-off is the least reliable of the three.
 
 ### 13.5 Fairness
 
