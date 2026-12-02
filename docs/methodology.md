@@ -261,58 +261,6 @@ What is gained:
 
 ---
 
-## 7. Binning and WoE
-
-The steps in this section are done in [2_binning_woe](../notebooks/2_binning_woe.ipynb).
-
-Each feature is grouped into a few bins, and each bin gets a value that says how risky its loans are. This is done separately for each loan term, using its own train set.
-
-### 7.1 Weight of evidence
-
-Weights of evidence (WoE) compares one bin with the whole train set. Let $g_i$ and $b_i$ be the number of good and bad loans in bin $i$, and $G$ and $B$ the totals. Then
-
-$$
-\mathrm{WoE}_i = \ln \left( \frac{g_i / G}{b_i / B} \right)
-$$
-
-The top part is the share of all good loans that fall in the bin, and the bottom part is the share of all bad loans. If a bin holds more than its share of good loans, it is safer than average and its WoE is positive. If it holds more than its share of bad loans, it is riskier and its WoE is negative. A WoE of zero means the bin is about average.
-
-The model uses these WoE values instead of the raw values. This lets risk change in steps rather than in a straight line, gives missing values a value of their own, and stops extreme values from distorting the model.
-
-### 7.2 Finding the bins
-
-The bins are found with optbinning (Navas-Palencia, 2020). It first cuts each feature into small groups, then searches for the best way to join them into bins that follow three rules:
-
-1. Each bin holds at least 5% of the loans, so that its WoE is not driven by chance.
-2. Each bin has both good and bad loans, since WoE cannot be worked out if either count is zero.
-3. WoE goes in one direction from bin to bin (monotnicity) and the effect of a feature is simple to explain. The direction, up or down, is decided from the data.
-
-Categories are sorted by default rate before being joined, so their WoE also goes in one direction. Missing values get their own bin. If a feature has no missing values in the train set, there is no bin for them. A loan with a missing value in the test set, or a new applicant, then gets a WoE of zero, meaning average risk.
-
-### 7.3 Binning: pros and cons
-
-Two loans whose values fall in the same bin get the same WoE for that feature, so the model sees the bin and not the exact value. This gives up some detail, and brings several things in return.
-
-What is lost:
-
-- Detail inside a bin. Two borrowers with FICO scores of 710 and 720 are treated the same if they share a bin, although the second is probably slightly safer.
-- Smoothness at the edges. Two borrowers just either side of a bin edge get different WoE values, although they are almost identical.
-
-What is gained:
-
-- Risk does not have to follow a straight line. Without bins, the model assumes each extra FICO point changes the log odds of default by the same amount everywhere. With bins, each range gets its own level of risk.
-- The inputs are in the same units as the score. The score $z$ is a log odds (Section 8.1), and WoE is also a difference in log odds (Section 7.1). Therefore, adding up WoE values is the natural thing to do mathematically. In the simplest case, with one feature, the model reproduces each bin's default rate exactly. The best weights are $\beta_0 = \ln(B/G)$ and $\beta_1 = -1$ (Section 8.2), so the score of a loan in bin $i$ is
-$$
-z_i = \ln\left(\frac{B}{G}\right) - \mathrm{WoE}_i = \ln\left(\frac{b_i}{g_i}\right)
-$$
-which is the log odds of default in that bin. Every loan in the bin therefore gets the bin's observed default rate as its PD.
-- The estimates are reliable. Each bin holds at least 5% of the loans, which means that its default rate is based on a signifcant portion of the data and is not driven by chance.
-- Extreme values do no harm. A very high income, or a typing error, just falls in the top bin.
-- Missing values need no guessing. They have a bin and a WoE of their own.
-- The model is easy to explain. Each bin later becomes a number of points, so anyone can see why a borrower got their score.
-
----
-
 
 ## 8. The PD model
 
@@ -574,7 +522,7 @@ The two models are now tried on the test sets, the newer loans set aside in Sect
 | 60-month loans, train set | 25.4% | 25.4% |
 | 60-month loans, test set | 26.5% | 24.8% |
 
-On the test sets the models are within two points of what happened. The 36-month model is a little low and the 60-month model a little high.
+On the test sets the models are within two points of what happened.
 
 ### 9.2 Ranking
 
@@ -585,9 +533,7 @@ On the test sets the models are within two points of what happened. The 36-month
 | 60-month loans, train set | 0.627 | 0.253 |
 | 60-month loans, test set | 0.607 | 0.214 |
 
-The 36-month model ranks new borrowers as well as the ones it was built on. The 60-month model loses some of its power, with the Gini falling from 0.253 to 0.214. It was built on about a tenth as many loans, so it is less reliable.
-
-These Ginis are modest. Every borrower in the data was already approved by LendingClub, so the clearly risky applicants are missing and the rest are harder to tell apart.
+The 36-month model ranks new borrowers as well as the ones it was built on. The 60-month model loses some of its predictability, with the Gini falling from 0.253 to 0.214. The Gini numbers are modest. We need to remember that every borrower in the data was already approved by LendingClub, which means that the risky applicants are missing.
 
 ### 9.3 Calibration
 
@@ -606,13 +552,11 @@ A model is calibrated when its PDs match what happens. Loans given a PD of 10% s
 | 9 | 20.2% | 22.4% | 35.2% | 32.5% |
 | 10, riskiest | 26.5% | 27.7% | 41.1% | 37.4% |
 
-For the 36-month loans, the default rate rises in every group, so the order is right. But the PDs are a little low in almost every group, by 1 to 2.6 points.
-
-For the 60-month loans, the default rate also rises from group to group. The PDs are accurate for the safer groups and 2 to 4 points too high for the riskier ones.
+On the 36-month loans, the model ranks borrowers correctly: default rates climb steadily from one group to the next. The 60-month loans also rank correctly, with default rates rising across the groups. 
 
 ### 9.4 What the tests show
 
-Both models rank borrowers on loans they have never seen, and the 36-month model does so as well as on its own train set. Their PDs are close to the default rates that followed, but not exact, because default rates moved over time. The 60-month model is the weaker of the two, as expected from its smaller train set.
+Both models rank borrowers on loans they have never seen, and the 36-month model does so as well as on the train set. Their PDs are close to the default rates that followed, but not exact, because default rates moved over time. The 60-month model is the weaker of the two, as expected from its smaller train set.
 
 ---
 
@@ -682,7 +626,7 @@ $$
 c_{\mathrm{risk}} = \max \lbrace c : D(c) \leq d \rbrace
 $$
 
-The limit is 10% for the 36-month loans and 20% for the 60-month loans. The 60-month loans default about twice as often, so the same limit would decline almost all of them.
+where $D(c)$ is the default rate of the loans approved at cut-off $c$ (Section 10.1), and $d$ is the highest default rate the lender is willing to accept among them. Here $d$ is 10% for the 36-month loans and 20% for the 60-month loans. In other words, the lender accepts that about 1 in 10 of the 36-month loans it approves will default, and about 1 in 5 of the 60-month loans. The 60-month loans default about twice as often, so a 10% limit would decline almost all of them.
 
 By volume. The lender wants to approve a set share $v$ of applicants, here 85%, and takes the cut-off that comes closest.
 
@@ -696,13 +640,12 @@ The cut-offs tried go up in steps of 0.01, from 0.04 to 0.41 for the 36-month lo
 
 A cut-off is a decision, so it is chosen without looking at the test set. The three cut-offs are found on the train set. Each is then applied to the test loans, and its approval rate, default rate and profit there are reported.
 
-### 10.4 What this leaves out
+### 10.4 What this method leaves out
 
 The profit used here is simple. It does not count the time value of money, or the lender's own costs such as funding and servicing.
 
 The profit also rests on the interest rates LendingClub charged, which it set from its own assessment of each borrower's risk. These do shape the profit figures. Riskier borrowers paid more, which is why even risky loans made money on average and why the most profitable cut-off is so high. The profit results therefore say what each cut-off would have earned at LendingClub's prices. The cut-offs chosen by risk and by volume do not depend on those prices.
 
-In practice the PD is only one part of the decision. A lender applies fixed policy rules before the score, and checks separately that the borrower can afford the repayments.
 
 ### 10.5 Results
 
